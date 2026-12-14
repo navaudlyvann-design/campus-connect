@@ -54,6 +54,9 @@ function App() {
   const [stands, setStands] = useState([])
   const [choices, setChoices] = useState(['', '', '', '', ''])
   const [result, setResult] = useState('')
+  const [assignedStand, setAssignedStand] = useState(null)
+  const [editingStand, setEditingStand] = useState(null)
+  const [savingStand, setSavingStand] = useState(false)
   const [page, setPage] = useState('visitor')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -227,6 +230,48 @@ function App() {
     }
   }
 
+  // Modifier le nom et la capacité d'un stand
+  async function saveStand(event) {
+    event.preventDefault()
+    if (!editingStand) return
+
+    const cleanName = editingStand.name.trim()
+    const capacity = Number(editingStand.capacity)
+
+    if (!cleanName || !Number.isInteger(capacity) || capacity < 1) {
+      setAdminMessage('Vérifie le nom et la capacité du stand.')
+      return
+    }
+
+    if (capacity < Number(editingStand.used_count)) {
+      setAdminMessage(`La capacité ne peut pas être inférieure aux ${editingStand.used_count} places déjà attribuées.`)
+      return
+    }
+
+    setSavingStand(true)
+    setAdminMessage('')
+
+    try {
+      const { data, error } = await supabase.rpc('admin_update_stand', {
+        p_token: adminToken,
+        p_stand_id: String(editingStand.id),
+        p_name: cleanName,
+        p_capacity: capacity,
+      })
+
+      if (error) throw error
+      if (!data?.success) throw new Error(data?.message || 'Modification impossible.')
+
+      setAdminMessage(`${cleanName} a bien été modifié.`)
+      setEditingStand(null)
+      await loadStands()
+    } catch (err) {
+      setAdminMessage('Erreur : ' + err.message)
+    } finally {
+      setSavingStand(false)
+    }
+  }
+
   // Charger l'historique
   async function loadHistory() {
     setHistoryLoading(true)
@@ -261,6 +306,7 @@ function App() {
 
   // Modifier les préférences
   function updateChoice(index, value) {
+    setAssignedStand(null)
     const updated = [...choices]
     updated[index] = value
     setChoices(updated)
@@ -271,6 +317,7 @@ function App() {
   async function assignStand(event) {
     event.preventDefault()
     setResult('')
+    setAssignedStand(null)
 
     if (!name.trim()) {
       setResult('Entre ton prénom pour continuer.')
@@ -310,9 +357,7 @@ function App() {
 
       localStorage.setItem('campus_connect_name', name.trim())
 
-      setResult(
-        `Ton prochain stand est : ${data.stand_name} ! Bonne visite, ${name.trim()} !`
-      )
+      setAssignedStand({ standName: data.stand_name, visitorName: name.trim() })
 
       setChoices(['', '', '', '', ''])
       await loadStands()
@@ -361,7 +406,7 @@ function App() {
         <section className="content">
 
           <div className="intro">
-            <span className="eyebrow">BIENVENUE</span>
+            <span className="eyebrow">BIENVENUE SUR CAMPUS CONNECT</span>
             <h2>À toi de choisir<br />ton parcours.</h2>
             <p>
               Indique ton prénom et classe tes 5 stands préférés.
@@ -448,6 +493,15 @@ function App() {
 
             {error && <div className="result">{error}</div>}
             {result && <div className="result">{result}</div>}
+            {assignedStand && (
+              <div className="assignment-card" role="status">
+                <span className="assignment-kicker">TON PROCHAIN STAND</span>
+                <span className="assignment-check">✓</span>
+                <h3>{assignedStand.standName}</h3>
+                <p>Bonne visite, {assignedStand.visitorName} !</p>
+                <span className="assignment-foot">Ton parcours continue ici.</span>
+              </div>
+            )}
 
             <p className="privacy-note">
               Après chaque stand, reviens sur cette page avec le même
@@ -612,7 +666,15 @@ function App() {
                             />
                           </div>
 
-                          <button
+                          <div className="stand-actions">
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={() => setEditingStand({ ...stand })}
+                            >
+                              Modifier
+                            </button>
+                            <button
                             className="submit-button"
                             onClick={() => resetStand(stand)}
                             disabled={resettingStand === stand.id}
@@ -620,12 +682,47 @@ function App() {
                             {resettingStand === stand.id
                               ? 'Réinitialisation...'
                               : '↻ Réinitialiser ce stand'}
-                          </button>
+                            </button>
+                          </div>
 
                         </div>
                       )
                     })}
                   </div>
+                )}
+
+                {editingStand && (
+                  <form className="edit-stand-form" onSubmit={saveStand}>
+                    <div className="panel-heading">
+                      <div>
+                        <h3>Modifier le stand</h3>
+                        <p>Les réservations existantes seront conservées.</p>
+                      </div>
+                    </div>
+                    <label htmlFor="edit-stand-name">Nom du stand</label>
+                    <input
+                      id="edit-stand-name"
+                      value={editingStand.name}
+                      maxLength={60}
+                      onChange={event => setEditingStand({ ...editingStand, name: event.target.value })}
+                      required
+                    />
+                    <label htmlFor="edit-stand-capacity">Nombre maximal de places</label>
+                    <input
+                      id="edit-stand-capacity"
+                      type="number"
+                      min={Math.max(1, Number(editingStand.used_count))}
+                      step="1"
+                      value={editingStand.capacity}
+                      onChange={event => setEditingStand({ ...editingStand, capacity: event.target.value })}
+                      required
+                    />
+                    <p className="edit-hint">{editingStand.used_count} place(s) déjà attribuée(s). La capacité ne peut pas être inférieure à ce nombre.</p>
+                    <div className="stand-actions">
+                      <button type="button" className="secondary-button" onClick={() => setEditingStand(null)}>Annuler</button>
+                      <button type="submit" className="submit-button" disabled={savingStand}>{savingStand ? 'Enregistrement...' : 'Enregistrer les modifications'}</button>
+                    </div>
+                  </form>
                 )}
 
               </div>
@@ -727,9 +824,6 @@ function App() {
         </section>
       )}
 
-      <footer>
-        CAMPUS CONNECT · VERSION EN CONSTRUCTION
-      </footer>
 
     </main>
   )
